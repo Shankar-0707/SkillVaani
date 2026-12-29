@@ -1,154 +1,106 @@
-'use client';
-
-import { t, type UiKey } from '@/lib/i18n';
-import type { ScreenId } from '@/types/skillvaani';
-import { BottomNav } from './BottomNav';
+import { useEffect, useRef } from 'react';
+import { Navigation } from './BottomNav';
 import { Icon } from './Icon';
-
-const SIDEBAR_ITEMS: Array<{
-  key: ScreenId;
-  labelKey: UiKey;
-  icon: string;
-}> = [
-  { key: 'dashboard', labelKey: 'navHome', icon: 'home' },
-  { key: 'create', labelKey: 'navCreate', icon: 'auto_awesome' },
-  { key: 'lesson', labelKey: 'navListen', icon: 'headphones' },
-  { key: 'ask', labelKey: 'navAsk', icon: 'mic' },
-];
-
+import { useSession } from './mixtape/Sections';
 export function AppShell({
-  active,
-  languageCode,
-  languageLabel,
-  hasAudio,
-  playing,
-  audioLabel,
-  onNavigate,
-  onToggleGlobalAudio,
-  onStopAudio,
   children,
+  player,
+  busy,
+  error,
+  clear,
 }: {
-  active: ScreenId;
-  languageCode: string;
-  languageLabel: string;
-  hasAudio: boolean;
-  playing: boolean;
-  audioLabel: string;
-  onNavigate: (screen: ScreenId) => void;
-  onToggleGlobalAudio: () => void;
-  onStopAudio: () => void;
   children: React.ReactNode;
+  player: React.ReactNode;
+  busy: boolean;
+  error: string;
+  clear: () => void;
 }) {
+  const { view, u, catalog, navigate, progress, pickLanguage } = useSession();
+  const dock = useRef<HTMLDivElement>(null),
+    main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = dock.current!;
+    const observer = new ResizeObserver(() => {
+      document.body.style.setProperty('--dock', el.offsetHeight + 'px');
+      // Keep visible playback controls clear when the mini-player appears or wraps.
+      if (!el.querySelector('.mini')) return;
+      const controls = main.current?.querySelector('.transport')?.getBoundingClientRect();
+      const top = el.getBoundingClientRect().top;
+      if (controls && controls.top < window.innerHeight && controls.bottom > top) {
+        window.scrollBy(0, controls.bottom - top + 12);
+      }
+    });
+    observer.observe(el);
+    const transport = main.current?.querySelector('.transport');
+    if (transport) observer.observe(transport);
+    return () => {
+      observer.disconnect();
+      document.body.style.removeProperty('--dock');
+    };
+  }, [view, !!player]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [view]);
   return (
-    <div className="min-h-screen bg-light-surface">
-      <div className="max-w-6xl mx-auto md:px-6 md:py-6 md:flex md:gap-6">
-        <aside className="hidden md:flex md:w-72 md:shrink-0 md:flex-col md:gap-4 md:sticky md:top-6 md:self-start">
-          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded-3xl p-4 flex flex-col gap-4 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
-                <Icon name="record_voice_over" className="text-[20px]" fill />
-              </div>
-              <div>
-                <span className="font-title text-[18px] font-bold text-light-primary block leading-none">
-                  SkillVaani
-                </span>
-                <span className="font-label text-[11px] text-light-on-surface-variant">
-                  {t(languageCode, 'tagline')}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('onboarding')}
-              className="w-full inline-flex items-center justify-between px-3 py-2 rounded-xl bg-light-surface-container-low border border-light-outline-variant text-light-on-surface hover:bg-primary-soft transition-colors"
+    <>
+      <div inert={busy} aria-busy={busy}>
+        <header className="wrap" id="top">
+          <button className="brand" onClick={() => navigate('home')}>
+            <Icon name="logo" />
+            SkillVaani
+          </button>
+          <Navigation />
+          <div className="flex">
+            <select
+              className="language"
+              aria-label={u('languageLabel')}
+              value={progress.languageCode}
+              onChange={(e) => pickLanguage(e.target.value)}
             >
-              <span className="inline-flex items-center gap-2 font-label text-[13px] font-semibold">
-                <Icon name="translate" className="text-[16px] text-light-primary" />
-                {t(languageCode, 'languageLabel')}: {languageLabel}
-              </span>
-              <span className="font-label text-[11px] text-light-primary font-semibold">
-                {t(languageCode, 'change')}
-              </span>
+              {catalog.languages.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+            <button className="primary" onClick={() => navigate('create')}>
+              ＋ {u('make')}
             </button>
-
-            <nav aria-label="Desktop navigation" className="flex flex-col gap-1">
-              {SIDEBAR_ITEMS.map((item) => {
-                const isActive = active === item.key;
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => onNavigate(item.key)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-left transition-colors ${
-                      isActive
-                        ? 'bg-primary-soft text-light-primary border border-light-primary/30'
-                        : 'text-light-on-surface hover:bg-light-surface-container-low'
-                    }`}
-                  >
-                    <Icon name={item.icon} className="text-[20px] shrink-0" fill={isActive} />
-                    <span className="font-label text-[13px] font-bold block truncate">
-                      {t(languageCode, item.labelKey)}
-                    </span>
-                  </button>
-                );
-              })}
-            </nav>
           </div>
-
-          <div className="ivory-blockprint border border-light-outline-variant rounded-3xl p-4 text-left">
-            <span className="font-label text-[11px] font-bold uppercase tracking-wide text-light-secondary block">
-              {t(languageCode, 'simpleFlowTitle')}
-            </span>
-            <p className="font-body text-[12px] text-light-on-surface-variant mt-1 leading-relaxed whitespace-pre-line">
-              {t(languageCode, 'simpleFlowBody')}
-            </p>
-          </div>
-        </aside>
-
-        <div className="flex-1 min-w-0 pb-28 md:pb-24">
-          <div className="md:bg-light-surface-container-lowest md:border md:border-light-outline-variant md:rounded-3xl md:p-6 md:shadow-sm">
-            {children}
-          </div>
+        </header>
+        <main tabIndex={-1} ref={main} className="wrap" id="main">
+          {view === 'home' ? (
+            children
+          ) : (
+            <div className="stage">
+              <button className="back" onClick={() => navigate('home')}>
+                ← {u('home')}
+              </button>
+              {children}
+            </div>
+          )}
+        </main>
+        <footer className="wrap footer row">
+          <small>SkillVaani / Mixtape 02 · Sarvam AI</small>
+          <button className="link" onClick={() => navigate('onboarding')}>
+            {u('chooseLanguage')}
+          </button>
+        </footer>
+        <div className="dock" ref={dock}>
+          {player}
+          <Navigation mobile />
         </div>
       </div>
-
-      {hasAudio && (
-        <div
-          role="region"
-          aria-label="Audio playback controls"
-          className="fixed bottom-[76px] md:bottom-5 left-1/2 -translate-x-1/2 md:left-auto md:right-6 md:translate-x-0 w-[calc(100%-24px)] max-w-[390px] md:w-80 bg-light-primary text-light-on-primary rounded-2xl px-3.5 py-2.5 shadow-lg border border-light-outline-variant flex items-center justify-between gap-2 z-30"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <Icon name="graphic_eq" className="text-[20px] text-light-secondary-container shrink-0" />
-            <span className="font-label text-[12px] font-semibold truncate">
-              {playing ? `${t(languageCode, 'playing')}: ${audioLabel}` : `${t(languageCode, 'paused')}: ${audioLabel}`}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleGlobalAudio}
-              aria-label={playing ? 'Pause audio' : 'Resume audio'}
-              className="w-9 h-9 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center"
-            >
-              <Icon name={playing ? 'pause' : 'play_arrow'} className="text-[20px]" fill />
-            </button>
-            <button
-              type="button"
-              onClick={onStopAudio}
-              aria-label="Stop audio"
-              className="w-9 h-9 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center"
-            >
-              <Icon name="stop" className="text-[18px]" fill />
-            </button>
-          </div>
+      {busy && <progress className="pending" aria-label={u('thinking')} />}
+      {error && (
+        <div className="toast" role="alert">
+          {error}{' '}
+          <button aria-label={u('remove')} onClick={clear}>
+            ×
+          </button>
         </div>
       )}
-
-      <div className="md:hidden">
-        <BottomNav active={active} languageCode={languageCode} onNavigate={onNavigate} />
-      </div>
-    </div>
+    </>
   );
 }

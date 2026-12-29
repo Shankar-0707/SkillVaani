@@ -141,11 +141,14 @@ export interface ContributorStats {
 }
 
 export type ScreenId =
-  | 'home'
-  | 'onboarding'
-  | 'dashboard'
-  | 'lesson'
-  | 'create'
-  | 'ask'
-  | 'quiz'
-  | 'community';
+  'home' | 'onboarding' | 'dashboard' | 'lesson' | 'create' | 'ask' | 'quiz' | 'community';
+
+export type View = Exclude<ScreenId, 'quiz' | 'community'>;
+export type Mode = 'prompt' | 'document';
+export interface Library {
+  catalog: Catalog;
+  progress: LearnerProgress;
+  course: CourseDetail;
+  generated: Lesson[];
+  generatedFailed: boolean;
+}

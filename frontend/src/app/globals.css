@@ -1,43 +1,12 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-.material-symbols-outlined {
-  font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
-  line-height: 1;
+html {
+  min-height: 100%;
 }
-
-.icon-fill {
-  font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+body {
+  min-height: 100vh;
 }
-
-@keyframes listen-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(255, 146, 56, 0.45);
-  }
-  70% {
-    box-shadow: 0 0 0 18px rgba(255, 146, 56, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(255, 146, 56, 0);
-  }
-}
-
-.listening-ring {
-  animation: listen-pulse 1.6s infinite;
-}
-
-.hero-art {
-  background: radial-gradient(circle at 80% 20%, #ff9238 0%, transparent 55%),
-    linear-gradient(135deg, #004337 0%, #0f5c4d 55%, #db761b 100%);
-}
-
-.hero-art-solar {
-  background: radial-gradient(circle at 75% 25%, #ffd180 0%, transparent 50%),
-    linear-gradient(135deg, #944a00 0%, #ff9238 65%, #004337 100%);
-}
-
-.ivory-blockprint {
-  background-color: #fcf9f4;
-  background-image: url("data:image/svg+xml,%3Csvg width='36' height='36' viewBox='0 0 36 36' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23004337' stroke-opacity='0.045' stroke-width='1'%3E%3Cpath d='M18 4l4 4-4 4-4-4zM18 24l4 4-4 4-4-4zM4 18l4-4 4 4-4 4zM24 18l4-4 4 4-4 4z'/%3E%3Ccircle cx='18' cy='18' r='2'/%3E%3C/g%3E%3C/svg%3E");
+button,
+select,
+input,
+textarea {
+  max-width: 100%;
 }

@@ -36,12 +36,14 @@ export async function synthesizeSpeech(
   text: string,
   languageCode: string,
   pace = 1,
+  signal?: AbortSignal,
 ): Promise<string> {
   const key = `${languageCode}|${pace}|${text}`;
   const hit = ttsCache.get(key);
   if (hit) return hit;
 
   const data = await apiFetch<{ audioBase64: string; mimeType: string }>('/tts', {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, languageCode, pace }),
@@ -97,7 +99,7 @@ export const skillVaaniApi = {
     }),
   transcribeAudio: (blob: Blob, languageCode: string) => {
     const form = new FormData();
-    form.append('file', blob, 'recording.webm');
+    form.append('file', blob, audioName(blob));
     form.append('languageCode', languageCode);
     return apiFetch<{ transcript: string; languageCode: string }>('/stt', {
       method: 'POST',
@@ -122,7 +124,7 @@ export const skillVaaniApi = {
     history: AskHistoryTurn[];
   }) => {
     const form = new FormData();
-    form.append('file', payload.blob, 'doubt.webm');
+    form.append('file', payload.blob, audioName(payload.blob));
     form.append('lessonId', payload.lessonId);
     form.append('languageCode', payload.languageCode);
     form.append('history', JSON.stringify(payload.history));
@@ -149,19 +151,44 @@ export const skillVaaniApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
     }),
-  translate: async (text: string, targetLanguageCode: string): Promise<string> => {
+  translate: async (
+    text: string,
+    targetLanguageCode: string,
+    signal?: AbortSignal,
+  ): Promise<string> => {
     const clean = (text ?? '').trim();
     if (!clean) return '';
     const key = `${targetLanguageCode}|${clean}`;
     const hit = translateCache.get(key);
     if (hit) return hit;
     const data = await apiFetch<{ translatedText: string }>('/translate', {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: clean, targetLanguageCode, sourceLanguageCode: 'auto' }),
     });
     const out = data.translatedText || clean;
-    translateCache.set(key, out);
+    if (out !== clean) translateCache.set(key, out);
     return out;
   },
 };
+
+function audioName(blob: Blob) {
+  return (
+    'recording.' + (blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm')
+  );
+}
+export function chunks(input: string, limit: number) {
+  const result: string[] = [];
+  let text = input.trim();
+  while (text.length > limit) {
+    const window = text.slice(0, limit);
+    const boundary = Math.max(window.lastIndexOf(' '), window.lastIndexOf('\n'));
+    let end = boundary > limit / 2 ? boundary : limit;
+    if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    result.push(text.slice(0, end));
+    text = text.slice(end).trimStart();
+  }
+  if (text) result.push(text);
+  return result;
+}

@@ -1,359 +1,238 @@
 'use client';
-
+import { useState, useEffect, useRef } from 'react';
 import { AppShell } from '@/components/AppShell';
-import { AskDoubtView } from '@/components/AskDoubtView';
-import { CreateLessonView } from '@/components/CreateLessonView';
-import { DashboardView } from '@/components/DashboardView';
-import { HomeShowcaseView } from '@/components/HomeShowcaseView';
 import { Icon } from '@/components/Icon';
-import { LessonPlayerView } from '@/components/LessonPlayerView';
+import { HomeShowcaseView } from '@/components/HomeShowcaseView';
+import { DashboardView } from '@/components/DashboardView';
 import { OnboardingView } from '@/components/OnboardingView';
-import { localize, skillVaaniApi, synthesizeSpeech } from '@/lib/api';
-import type {
-  Catalog,
-  CourseDetail,
-  LearnerProgress,
-  Lesson,
-  ScreenId,
-} from '@/types/skillvaani';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { CreateLessonView } from '@/components/CreateLessonView';
+import { AskDoubtView } from '@/components/AskDoubtView';
+import { LessonPlayerView } from '@/components/LessonPlayerView';
+import { SessionContext } from '@/components/mixtape/Sections';
+import { useLibrary, resolveLesson } from '@/hooks/useLibrary';
+import { usePlayback } from '@/hooks/usePlayback';
+import { useLessonText } from '@/hooks/useLessonText';
+import { skillVaaniApi as api } from '@/lib/api';
+import { t, type UiKey } from '@/lib/i18n';
+import type { Lesson, View, Mode } from '@/types/skillvaani';
 
 export default function SkillVaaniApp() {
-  const [screen, setScreen] = useState<ScreenId>('home');
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [progress, setProgress] = useState<LearnerProgress | null>(null);
-  const [course, setCourse] = useState<CourseDetail | null>(null);
-  const [activeLesson, setActiveLesson] = useState<Lesson | null>(null);
-  const [generatedLessons, setGeneratedLessons] = useState<Lesson[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-
-  const [partIndex, setPartIndex] = useState(0);
+  const { data, setData, busy, error, setError, write, retry } = useLibrary();
+  const [view, setView] = useState<View>('home');
+  const [mode, setMode] = useState<Mode>('prompt');
+  const [side, setSide] = useState<'A' | 'B'>('A');
+  const [part, setPart] = useState(0);
   const [pace, setPace] = useState(1);
-  const [playing, setPlaying] = useState(false);
-  const [hasAudio, setHasAudio] = useState(false);
-  const [audioLabel, setAudioLabel] = useState('Lesson Audio');
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 4200);
-  }, []);
-
-  const stopAudio = useCallback(() => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.onended = null;
-      audioRef.current = null;
-    }
-    setPlaying(false);
-    setHasAudio(false);
-  }, []);
-
-  const toggleGlobalAudio = useCallback(async () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (playing) {
-      audio.pause();
-      setPlaying(false);
-    } else {
-      await audio.play();
-      setPlaying(true);
-    }
-  }, [playing]);
-
-  const speak = useCallback(
-    async (text: string, label = 'Voice Audio', customPace = 1) => {
-      stopAudio();
-      if (!text.trim() || !progress) return;
-      try {
-        const src = await synthesizeSpeech(text, progress.languageCode, customPace);
-        const audio = new Audio(src);
-        audioRef.current = audio;
-        setAudioLabel(label);
-        setHasAudio(true);
-        setPlaying(true);
-        audio.onended = () => setPlaying(false);
-        await audio.play();
-      } catch (err) {
-        setPlaying(false);
-        setHasAudio(false);
-        showToast(err instanceof Error ? err.message : 'Audio playback failed');
-      }
-    },
-    [progress, showToast, stopAudio],
-  );
-
+  const [draft, setDraft] = useState('');
+  const autoplay = useRef(false);
+  const lang = data?.progress.languageCode ?? 'en-IN';
+  const u = (key: UiKey) => t(lang, key);
   useEffect(() => {
-    let mounted = true;
-    (async () => {
-      try {
-        const [cat, prog, gen] = await Promise.all([
-          skillVaaniApi.getCatalog(),
-          skillVaaniApi.getProgress(),
-          skillVaaniApi.getGeneratedLessons().catch(() => []),
-        ]);
-        const detail = await skillVaaniApi.getCourse(prog.courseId);
-        if (!mounted) return;
-        setCatalog(cat);
-        setProgress(prog);
-        setCourse(detail);
-        setGeneratedLessons(gen);
-        setActiveLesson(
-          detail.lessons.find((l) => l.id === prog.currentLessonId) ?? detail.lessons[0],
-        );
-      } catch (err) {
-        if (mounted) {
-          setError(err instanceof Error ? err.message : 'Could not connect to SkillVaani backend');
-        }
-      }
-    })();
-    return () => {
-      mounted = false;
-      stopAudio();
-    };
-  }, [stopAudio]);
-
-  function navigate(next: ScreenId) {
-    stopAudio();
-    setScreen(next);
+    document.documentElement.lang = lang === 'od-IN' ? 'or-IN' : lang;
+  }, [lang]);
+  const audio = usePlayback(lang, (label) =>
+    setError(u('audioError') + ' · ' + label + ' · ' + u('retry')),
+  );
+  const lesson = data && resolveLesson(data);
+  const content = useLessonText(
+    (view === 'lesson' || view === 'ask') && side === 'A' ? lesson : undefined,
+    part,
+    lang,
+  );
+  function play(rate = pace) {
+    const text = content.text;
+    if (text?.script && !text.failed)
+      audio.speak('lesson', text.label || lesson?.title || u('lessonWord'), text.script, rate);
   }
-
-  async function handlePickLanguage(code: string) {
-    try {
-      const updated = await skillVaaniApi.updatePreferences({ languageCode: code });
-      setProgress(updated);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update language');
+  useEffect(() => {
+    if (autoplay.current && content.text && view === 'lesson' && side === 'A') {
+      autoplay.current = false;
+      play();
     }
+  });
+  function stop() {
+    autoplay.current = false;
+    audio.stop();
   }
-
-  async function handlePickCourse(courseId: string) {
-    try {
-      const updated = await skillVaaniApi.updatePreferences({ courseId });
-      const detail = await skillVaaniApi.getCourse(updated.courseId);
-      setProgress(updated);
-      setCourse(detail);
-      setActiveLesson(detail.lessons[0]);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update course');
-    }
+  function navigate(next: View, entry: Mode = 'prompt') {
+    stop();
+    setMode(entry);
+    setDraft('');
+    setView(next);
+    setError('');
+    if (next !== 'lesson' && next !== 'ask') setSide('A');
   }
-
-  async function openLesson(lessonId: string) {
-    if (!course) return;
-    stopAudio();
-    const found = course.lessons.find((l) => l.id === lessonId) ?? course.lessons[0];
-    setActiveLesson(found);
-    setPartIndex(0);
-    setPace(1);
-    const updated = await skillVaaniApi.updatePreferences({ currentLessonId: found.id });
-    setProgress(updated);
-    setScreen('lesson');
-  }
-
-  function openGenerated(lesson: Lesson) {
-    stopAudio();
-    setActiveLesson(lesson);
-    setPartIndex(0);
-    setPace(1);
-    setScreen('lesson');
-  }
-
-  async function playPart(idx: number, customPace = pace) {
-    if (!activeLesson || !progress) return;
-    const part = activeLesson.parts[idx] ?? activeLesson.parts[0];
-    setPartIndex(idx);
-    const diffLang = Boolean(
-      activeLesson.isGenerated &&
-        activeLesson.languageCode &&
-        activeLesson.languageCode !== progress.languageCode,
-    );
-    const rawText = diffLang
-      ? part?.script?.[activeLesson.languageCode!] ?? localize(part?.script, progress.languageCode)
-      : localize(part?.script, progress.languageCode);
-    const textToSpeak =
-      !diffLang && part?.script?.[progress.languageCode]
-        ? rawText
-        : await skillVaaniApi.translate(rawText, progress.languageCode).catch(() => rawText);
-    await speak(
-      textToSpeak,
-      `${activeLesson.title} (Part ${idx + 1})`,
-      customPace,
-    );
-  }
-
-  async function toggleLessonPlay() {
-    if (audioRef.current) {
-      await toggleGlobalAudio();
-    } else {
-      await playPart(partIndex, pace);
-    }
-  }
-
-  function seekAudio(delta: number) {
-    if (!audioRef.current) return;
-    audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime + delta);
-  }
-
-  async function handleCompleteLesson() {
-    if (!activeLesson) return;
-    try {
-      const updated = await skillVaaniApi.completeLesson(activeLesson.id);
-      setProgress(updated);
-      navigate('dashboard');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not save progress');
-    }
-  }
-
-  if (error) {
+  if (!data)
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6 text-center">
-        <Icon name="cloud_off" className="text-[48px] text-light-primary" />
-        <h1 className="font-headline text-[24px] font-bold">SkillVaani could not connect</h1>
-        <p className="font-body text-[14px] text-light-on-surface-variant">{error}</p>
-        <button
-          type="button"
-          onClick={() => location.reload()}
-          className="min-h-[48px] px-6 rounded-2xl bg-light-primary text-light-on-primary font-label text-[15px] font-bold"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
-
-  if (!catalog || !progress || !course) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center">
-        <Icon name="record_voice_over" className="text-[40px] text-light-primary" fill />
-        <p className="font-title text-[16px] text-light-on-surface">Loading SkillVaani...</p>
-      </div>
-    );
-  }
-
-  const languageLabel =
-    catalog.languages.find((l) => l.code === progress.languageCode)?.label ?? progress.languageCode;
-  const selectedCourse =
-    catalog.courses.find((c) => c.id === progress.courseId) ?? catalog.courses[0];
-  const lesson = activeLesson ?? course.lessons[0];
-
-  if (screen === 'home') {
-    return (
-      <HomeShowcaseView
-        catalog={catalog}
-        communityCount={0}
-        selectedLanguageLabel={languageLabel}
-        onGetStarted={() => navigate('onboarding')}
-        onTryDemo={() => navigate('create')}
-        onExploreCourses={() => navigate('dashboard')}
-      />
-    );
-  }
-
-  if (screen === 'onboarding') {
-    return (
-      <>
-        <OnboardingView
-          catalog={catalog}
-          progress={progress}
-          selectedCourse={selectedCourse}
-          onPickLanguage={(code) => void handlePickLanguage(code)}
-          onPickCourse={(id) => void handlePickCourse(id)}
-          onStartDashboard={() => navigate('dashboard')}
-          onStartCreate={() => navigate('create')}
-        />
-        {toast && (
-          <div
-            role="status"
-            className="fixed bottom-6 left-1/2 -translate-x-1/2 max-w-md w-[calc(100%-32px)] bg-light-on-surface text-light-surface px-4 py-3 rounded-2xl shadow-lg font-body text-[13px] z-30"
-          >
-            {toast}
+      <main className="wrap stage">
+        <h1>SkillVaani</h1>
+        {error ? (
+          <div role="alert">
+            {error}{' '}
+            <button className="primary" onClick={retry}>
+              {u('retry')}
+            </button>
           </div>
+        ) : (
+          <progress aria-label={u('thinking')} />
         )}
-      </>
+      </main>
     );
+  const library = data;
+  const { catalog, course, progress } = library;
+  function reset() {
+    setSide('A');
+    setPart(0);
   }
-
+  function pickCourse(courseId: string) {
+    stop();
+    if (courseId === course.id) {
+      navigate('dashboard');
+      return;
+    }
+    void write(async () => {
+      const detail = await api.getCourse(courseId);
+      const updated = await api.updatePreferences({ courseId });
+      setData({ ...library, course: detail, progress: updated });
+      reset();
+      navigate('dashboard');
+    });
+  }
+  function pickLanguage(languageCode: string) {
+    if (languageCode === lang) return;
+    stop();
+    void write(async () => {
+      const updated = await api.updatePreferences({ languageCode });
+      setData({ ...library, progress: updated });
+      setDraft('');
+    });
+  }
+  function open(item: Lesson) {
+    stop();
+    void write(async () => {
+      const updated = await api.updatePreferences({ currentLessonId: item.id });
+      setData((prev) => prev && { ...prev, progress: updated });
+      reset();
+      navigate('lesson');
+    });
+  }
+  function generated(item: Lesson) {
+    setData(
+      (prev) =>
+        prev && { ...prev, generated: [item, ...prev.generated.filter((l) => l.id !== item.id)] },
+    );
+    open(item);
+  }
+  function complete() {
+    if (!lesson) return;
+    stop();
+    void write(async () => {
+      const updated = await api.completeLesson(lesson.id);
+      setData({ ...library, progress: updated });
+      reset();
+      navigate('dashboard');
+    });
+  }
+  function ask() {
+    navigate('ask');
+    if (side === 'B') setDraft(u('request') + ' — ' + lesson?.title);
+  }
+  const clip = audio.clip;
+  const player = clip && (
+    <div className="mini">
+      <span role="status">
+        {clip.label} ·{' '}
+        {u(clip.state === 'loading' ? 'thinking' : clip.state === 'playing' ? 'playing' : 'paused')}
+      </span>
+      <button disabled={clip.state === 'loading'} onClick={audio.toggle}>
+        <Icon name={clip.state === 'playing' ? 'pause' : 'play'} />
+        <span>{u(clip.state === 'playing' ? 'pause' : 'listen')}</span>
+      </button>
+      <button onClick={stop}>
+        <Icon name="stop" />
+        <span>{u('stop')}</span>
+      </button>
+    </div>
+  );
   return (
-    <AppShell
-      active={screen}
-      languageCode={progress.languageCode}
-      languageLabel={languageLabel}
-      hasAudio={hasAudio}
-      playing={playing}
-      audioLabel={audioLabel}
-      onNavigate={navigate}
-      onToggleGlobalAudio={() => void toggleGlobalAudio()}
-      onStopAudio={stopAudio}
+    <SessionContext.Provider
+      value={{
+        ...library,
+        u,
+        view,
+        lesson,
+        volume: catalog.courses.findIndex((c) => c.id === course.id) + 1,
+        part,
+        side,
+        navigate,
+        pickCourse,
+        pickLanguage,
+        flip: (s) => {
+          if (s !== side) {
+            stop();
+            setSide(s);
+          }
+        },
+      }}
     >
-      {screen === 'dashboard' && (
-        <DashboardView
-          course={course}
-          progress={progress}
-          languageLabel={languageLabel}
-          generatedLessons={generatedLessons}
-          onNavigate={navigate}
-          onOpenLesson={(id) => void openLesson(id)}
-          onOpenGenerated={openGenerated}
-        />
-      )}
-
-      {screen === 'lesson' && (
-        <LessonPlayerView
-          lesson={lesson}
-          languageCode={progress.languageCode}
-          playing={playing}
-          pace={pace}
-          partIndex={partIndex}
-          onSelectPart={(idx) => void playPart(idx)}
-          onTogglePlay={() => void toggleLessonPlay()}
-          onRepeat={() => void playPart(partIndex)}
-          onSeek={seekAudio}
-          onChangePace={(p) => {
-            setPace(p);
-            if (playing) void playPart(partIndex, p);
-          }}
-          onSpeakText={(t, lbl) => void speak(t, lbl)}
-          onComplete={() => void handleCompleteLesson()}
-          onNavigate={navigate}
-        />
-      )}
-
-      {screen === 'create' && (
-        <CreateLessonView
-          languageCode={progress.languageCode}
-          languageLabel={languageLabel}
-          onGenerated={(gen) => {
-            setGeneratedLessons((prev) => [gen, ...prev]);
-            openGenerated(gen);
-          }}
-          onError={showToast}
-        />
-      )}
-
-      {screen === 'ask' && (
-        <AskDoubtView
-          lesson={lesson}
-          languageCode={progress.languageCode}
-          playing={playing}
-          onSpeak={(t, lbl) => void speak(t, lbl)}
-          onTogglePlay={() => void toggleGlobalAudio()}
-          onError={showToast}
-        />
-      )}
-
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 max-w-md w-[calc(100%-32px)] bg-light-on-surface text-light-surface px-4 py-3 rounded-2xl shadow-lg font-body text-[13px] z-40"
-        >
-          {toast}
-        </div>
-      )}
-    </AppShell>
+      <AppShell player={player} busy={busy} error={error} clear={() => setError('')}>
+        {view === 'home' && (
+          <HomeShowcaseView
+            play={() => {
+              navigate('lesson');
+              autoplay.current = side === 'A';
+            }}
+          />
+        )}
+        {view === 'onboarding' && <OnboardingView />}
+        {view === 'dashboard' && (
+          <DashboardView
+            open={open}
+            retry={() =>
+              void write(async () =>
+                setData({
+                  ...library,
+                  generated: await api.getGeneratedLessons(),
+                  generatedFailed: false,
+                }),
+              )
+            }
+          />
+        )}
+        {view === 'create' && <CreateLessonView key={mode} mode={mode} onGenerated={generated} />}
+        {view === 'lesson' && (
+          <LessonPlayerView
+            audio={audio}
+            content={content}
+            select={(i) => {
+              stop();
+              setPart(i);
+              autoplay.current = true;
+            }}
+            play={() => play()}
+            pace={pace}
+            changePace={() => {
+              const rate = pace === 1 ? 1.25 : pace === 1.25 ? 0.75 : 1;
+              setPace(rate);
+              if (clip?.id === 'lesson') {
+                if (clip.state === 'paused') stop();
+                else play(rate);
+              }
+            }}
+            complete={complete}
+            ask={ask}
+          />
+        )}
+        {view === 'ask' && lesson && (
+          <AskDoubtView
+            key={lang + lesson.id}
+            lesson={lesson}
+            draft={draft}
+            audio={audio}
+            script={content.text?.script}
+          />
+        )}
+      </AppShell>
+    </SessionContext.Provider>
   );
 }
